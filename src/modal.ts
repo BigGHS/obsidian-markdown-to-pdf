@@ -13,6 +13,55 @@ import { mount, unmount } from "svelte";
 import pLimit from "p-limit";
 export type PageSizeType = electron.PrintToPDFOptions["pageSize"];
 
+/** Recursively resolve @import statements in a CSS snippet file, inlining them. */
+async function resolveSnippetImports(cssFilePath: string, visited = new Set<string>()): Promise<string> {
+  if (visited.has(cssFilePath)) return "";
+  visited.add(cssFilePath);
+  const dir = path.dirname(cssFilePath);
+  let css = await fs.readFile(cssFilePath, { encoding: "utf8" });
+  const importRe = /@import\s+['"]([^'"]+)['"]\s*;/g;
+  const replacements: Array<{ match: string; content: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = importRe.exec(css)) !== null) {
+    const importPath = path.resolve(dir, m[1]);
+    try {
+      const imported = await resolveSnippetImports(importPath, visited);
+      replacements.push({ match: m[0], content: imported });
+    } catch {
+      replacements.push({ match: m[0], content: "" });
+    }
+  }
+  for (const { match, content } of replacements) {
+    css = css.replace(match, content);
+  }
+  return css;
+}
+
+/** Extract the inner content of all @media print { ... } blocks using brace counting. */
+function extractMediaPrint(css: string): string {
+  const needle = "@media print";
+  let result = "";
+  let i = 0;
+  while (i < css.length) {
+    const idx = css.indexOf(needle, i);
+    if (idx === -1) break;
+    // advance past the opening brace
+    let j = idx + needle.length;
+    while (j < css.length && css[j] !== "{") j++;
+    j++; // skip '{'
+    let depth = 1;
+    const start = j;
+    while (j < css.length && depth > 0) {
+      if (css[j] === "{") depth++;
+      else if (css[j] === "}") depth--;
+      j++;
+    }
+    result += css.slice(start, j - 1) + "\n";
+    i = j;
+  }
+  return result;
+}
+
 export interface TConfig {
   pageSize: PageSizeType | "Custom";
   pageWidth?: string;
@@ -25,12 +74,16 @@ export interface TConfig {
   showTitle: boolean;
   includeComments: boolean;
   displayHeader: boolean;
+  skipFirstPageHeader: boolean;
   displayFooter: boolean;
 
   marginTop?: string;
   marginBottom?: string;
   marginLeft?: string;
   marginRight?: string;
+
+  headerTemplate?: string;
+  footerTemplate?: string;
 
   cssSnippet?: string;
 
@@ -93,7 +146,10 @@ export class ExportConfigModal extends Modal {
       marginLeft: "10",
       marginRight: "10",
       displayHeader: plugin.settings.displayHeader ?? true,
+      skipFirstPageHeader: plugin.settings.skipFirstPageHeader ?? false,
       displayFooter: plugin.settings.displayHeader ?? true,
+      headerTemplate: plugin.settings.headerTemplate,
+      footerTemplate: plugin.settings.footerTemplate,
       cssSnippet: "0",
       ...(plugin.settings?.prevConfig ?? {}),
     } as TConfig;
@@ -281,11 +337,12 @@ export class ExportConfigModal extends Modal {
       });
       if (this.config.cssSnippet && this.config.cssSnippet != "0") {
         try {
-          const cssSnippet = await fs.readFile(this.config.cssSnippet, { encoding: "utf8" });
-          // remove `@media print { ... }`
-          const printCss = cssSnippet.replaceAll(/@media print\s*{([^}]+)}/g, "$1");
-          await preview.insertCSS(printCss);
-          await preview.insertCSS(cssSnippet);
+          const resolvedCss = await resolveSnippetImports(this.config.cssSnippet);
+          // Extract content inside @media print { ... } blocks using brace-counting
+          // so it applies unconditionally in the preview (not just at print time)
+          const printCss = extractMediaPrint(resolvedCss);
+          if (printCss) await preview.insertCSS(printCss);
+          await preview.insertCSS(resolvedCss);
         } catch (error) {
           console.warn(error);
         }
@@ -329,7 +386,21 @@ export class ExportConfigModal extends Modal {
   }
   async onOpen() {
     this.contentEl.empty();
-    this.containerEl.style.setProperty("--dialog-width", "60vw");
+
+    // Apply saved (or default) dialog size and make it resizable
+    // Discard any saved px value that's suspiciously small (bad save from earlier bug)
+    const rawWidth = this.plugin.settings.dialogWidth;
+    const rawHeight = this.plugin.settings.dialogHeight;
+    const savedW = rawWidth && parseInt(rawWidth) > 200 ? rawWidth : "60vw";
+    const savedH = rawHeight && parseInt(rawHeight) > 200 ? rawHeight : "80vh";
+    this.modalEl.style.width = savedW;
+    this.modalEl.style.height = savedH;
+    this.modalEl.style.minWidth = "480px";
+    this.modalEl.style.minHeight = "400px";
+    this.modalEl.style.maxWidth = "95vw";
+    this.modalEl.style.maxHeight = "95vh";
+    this.modalEl.style.resize = "both";
+    this.modalEl.style.overflow = "hidden";
 
     this.titleEl.setText("Export to PDF");
     const wrapper = this.contentEl.createDiv({ attr: { id: "better-export-pdf" } });
@@ -346,7 +417,41 @@ export class ExportConfigModal extends Modal {
       this.togglePrintSize();
     });
 
+    // Draggable splitter between preview and settings panel
+    const splitter = wrapper.createDiv({ attr: { class: "panel-splitter" } });
+
+    const savedPanelWidth = this.plugin.settings.settingsPanelWidth ?? 320;
     const contentEl = wrapper.createDiv({ attr: { class: "setting-wrapper" } });
+    contentEl.style.width = `${savedPanelWidth}px`;
+
+    splitter.addEventListener("mousedown", (startEvent: MouseEvent) => {
+      startEvent.preventDefault();
+      const startX = startEvent.clientX;
+      const startWidth = contentEl.offsetWidth;
+
+      // Transparent overlay prevents the webview from swallowing mouse events during drag
+      const dragOverlay = document.createElement("div");
+      dragOverlay.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;cursor:col-resize;";
+      document.body.appendChild(dragOverlay);
+
+      const onMouseMove = (e: MouseEvent) => {
+        const delta = startX - e.clientX;
+        const newWidth = Math.max(200, Math.min(800, startWidth + delta));
+        contentEl.style.width = `${newWidth}px`;
+      };
+
+      const onMouseUp = () => {
+        dragOverlay.remove();
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseup", onMouseUp);
+        this.plugin.settings.settingsPanelWidth = contentEl.offsetWidth;
+        this.plugin.saveSettings();
+      };
+
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onMouseUp);
+    });
+
     contentEl.addEventListener("keyup", (event) => {
       if (event.key === "Enter") {
         handleExport();
@@ -594,6 +699,27 @@ export class ExportConfigModal extends Modal {
         }),
     );
 
+    new Setting(contentEl).setName(this.i18n.exportDialog.skipFirstPageHeader).addToggle((toggle) =>
+      toggle
+        .setTooltip("Hide header on the first page")
+        .setValue(this.config["skipFirstPageHeader"] ?? false)
+        .onChange(async (value) => {
+          this.config["skipFirstPageHeader"] = value;
+        }),
+    );
+
+    new Setting(contentEl)
+      .setName(this.i18n.exportDialog.headerTemplate)
+      .setDesc("Available: date, title, url, pageNumber, totalPages")
+      .addTextArea((text) => {
+        text.inputEl.setAttribute("style", "width: 100%; min-height: 60px; font-family: monospace; font-size: 11px;");
+        text
+          .setValue(this.config["headerTemplate"] ?? "")
+          .onChange(async (value) => {
+            this.config["headerTemplate"] = value;
+          });
+      });
+
     new Setting(contentEl).setName(this.i18n.exportDialog.displayFooter).addToggle((toggle) =>
       toggle
         .setTooltip("Display footer")
@@ -602,6 +728,18 @@ export class ExportConfigModal extends Modal {
           this.config["displayFooter"] = value;
         }),
     );
+
+    new Setting(contentEl)
+      .setName(this.i18n.exportDialog.footerTemplate)
+      .setDesc("Available: date, title, url, pageNumber, totalPages")
+      .addTextArea((text) => {
+        text.inputEl.setAttribute("style", "width: 100%; min-height: 60px; font-family: monospace; font-size: 11px;");
+        text
+          .setValue(this.config["footerTemplate"] ?? "")
+          .onChange(async (value) => {
+            this.config["footerTemplate"] = value;
+          });
+      });
 
     new Setting(contentEl).setName(this.i18n.exportDialog.openAfterExport).addToggle((toggle) =>
       toggle
@@ -629,10 +767,15 @@ export class ExportConfigModal extends Modal {
   }
 
   onClose() {
+    // Save dialog dimensions so they're restored on next open
+    if (this.modalEl.offsetWidth > 100 && this.modalEl.offsetHeight > 100) {
+      this.plugin.settings.dialogWidth = `${this.modalEl.offsetWidth}px`;
+      this.plugin.settings.dialogHeight = `${this.modalEl.offsetHeight}px`;
+      this.plugin.saveSettings();
+    }
     const { contentEl } = this;
     contentEl.empty();
     if (this.svelte) {
-      // Remove the Counter from the ItemView.
       unmount(this.svelte);
     }
   }

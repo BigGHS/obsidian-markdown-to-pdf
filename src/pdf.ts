@@ -436,6 +436,23 @@ export async function exportToPDF(
   try {
     let data = await w.printToPDF(printOptions);
 
+    // Two-pass: if skipFirstPageHeader is on, print a second time without any
+    // header and graft its page 1 over page 1 of the main PDF.
+    if (config["skipFirstPageHeader"] && config["displayHeader"]) {
+      const noHeaderOptions = { ...printOptions, headerTemplate: "<span></span>" };
+      const noHeaderData = await w.printToPDF(noHeaderOptions);
+
+      const mainDoc = await PDFDocument.load(data);
+      const noHdrDoc = await PDFDocument.load(noHeaderData);
+
+      // Copy page 1 (index 0) from the no-header PDF into the main doc
+      const [replacementPage] = await mainDoc.copyPages(noHdrDoc, [0]);
+      mainDoc.removePage(0);
+      mainDoc.insertPage(0, replacementPage);
+
+      data = await mainDoc.save();
+    }
+
     data = await editPDF(data, {
       headings: getHeadingTree(doc),
       frontMatter,

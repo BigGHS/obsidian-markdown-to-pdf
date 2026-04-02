@@ -16,6 +16,7 @@ export interface BetterExportPdfPluginSettings {
   maxLevel: string;
 
   displayHeader: boolean;
+  skipFirstPageHeader: boolean;
   displayFooter: boolean;
   headerTemplate: string;
   footerTemplate: string;
@@ -29,6 +30,10 @@ export interface BetterExportPdfPluginSettings {
   debug: boolean;
   enabledCss: boolean;
   concurrency: string;
+
+  dialogWidth: string;
+  dialogHeight: string;
+  settingsPanelWidth: number;
 }
 
 const DEFAULT_SETTINGS: BetterExportPdfPluginSettings = {
@@ -37,6 +42,7 @@ const DEFAULT_SETTINGS: BetterExportPdfPluginSettings = {
   maxLevel: "6",
 
   displayHeader: true,
+  skipFirstPageHeader: false,
   displayFooter: true,
   headerTemplate: `<div style="width: 100vw;font-size:10px;text-align:center;"><span class="title"></span></div>`,
   footerTemplate: `<div style="width: 100vw;font-size:10px;text-align:center;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>`,
@@ -49,6 +55,10 @@ const DEFAULT_SETTINGS: BetterExportPdfPluginSettings = {
   isTimestamp: false,
   enabledCss: false,
   concurrency: "5",
+
+  dialogWidth: "60vw",
+  dialogHeight: "80vh",
+  settingsPanelWidth: 320,
 };
 
 export default class BetterExportPdfPlugin extends Plugin {

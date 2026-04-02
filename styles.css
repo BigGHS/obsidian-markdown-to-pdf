@@ -1,7 +1,18 @@
+/* Make the modal itself a flex column so the content area can grow with the resize */
+.modal:has(#better-export-pdf) {
+  display: flex;
+  flex-direction: column;
+}
+.modal:has(#better-export-pdf) .modal-content {
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+}
+
 #better-export-pdf {
   display: flex;
   flex-direction: row;
-  height: 75vh;
+  height: 100%;
 }
 
 #better-export-pdf .pdf-preview {
@@ -57,9 +68,42 @@
   width: 100%;
 }
 
+#better-export-pdf .panel-splitter {
+  width: 10px;
+  cursor: col-resize;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--background-secondary);
+  border-left: 1px solid var(--background-modifier-border);
+  border-right: 1px solid var(--background-modifier-border);
+  transition: background 0.15s;
+}
+
+/* Grip dots */
+#better-export-pdf .panel-splitter::after {
+  content: "⋮";
+  font-size: 18px;
+  color: var(--text-muted);
+  user-select: none;
+  pointer-events: none;
+}
+
+#better-export-pdf .panel-splitter:hover,
+#better-export-pdf .panel-splitter:active {
+  background: var(--interactive-accent-hover);
+}
+
+#better-export-pdf .panel-splitter:hover::after,
+#better-export-pdf .panel-splitter:active::after {
+  color: var(--text-on-accent);
+}
+
 #better-export-pdf .setting-wrapper {
-  width: 320px;
-  margin-left: 16px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 #better-export-pdf .setting-wrapper .setting-item[hidden] {
