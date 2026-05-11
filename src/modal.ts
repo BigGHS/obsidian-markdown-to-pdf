@@ -134,10 +134,9 @@ export class ExportConfigModal extends Modal {
     this.multiplePdf = multiplePdf;
 
     this.config = {
+      // Export-specific defaults — prevConfig overrides these to remember last export
       pageSize: "A4",
       marginType: "1",
-      showTitle: plugin.settings.showTitle ?? true,
-      includeComments: plugin.settings.includeComments ?? false,
       open: true,
       scale: 100,
       landscape: false,
@@ -145,13 +144,16 @@ export class ExportConfigModal extends Modal {
       marginBottom: "10",
       marginLeft: "10",
       marginRight: "10",
-      displayHeader: plugin.settings.displayHeader ?? true,
-      skipFirstPageHeader: plugin.settings.skipFirstPageHeader ?? false,
-      displayFooter: plugin.settings.displayHeader ?? true,
-      headerTemplate: plugin.settings.headerTemplate,
-      footerTemplate: plugin.settings.footerTemplate,
       cssSnippet: "0",
       ...(plugin.settings?.prevConfig ?? {}),
+      // Plugin settings always win — these reflect what the user set in the settings panel
+      showTitle: plugin.settings.showTitle ?? true,
+      includeComments: plugin.settings.includeComments ?? false,
+      displayHeader: plugin.settings.displayHeader ?? true,
+      skipFirstPageHeader: plugin.settings.skipFirstPageHeader ?? false,
+      displayFooter: plugin.settings.displayFooter ?? true,
+      headerTemplate: plugin.settings.headerTemplate,
+      footerTemplate: plugin.settings.footerTemplate,
     } as TConfig;
   }
 
