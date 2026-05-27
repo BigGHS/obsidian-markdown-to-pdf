@@ -136,9 +136,7 @@ export async function renderMarkdown({ app, file, config, extra }: ParamType) {
 
   const leaf = ws.getLeaf(true);
   await leaf.openFile(file);
-  const view = leaf.view as MarkdownView;
-  // @ts-ignore
-  const data: string = view?.data ?? ws?.getActiveFileView()?.data ?? ws.activeEditor?.data;
+  const data = await app.vault.cachedRead(file);
   if (!data) {
     new Notice("data is empty!");
   }
