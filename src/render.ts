@@ -219,7 +219,7 @@ export async function renderMarkdown({ app, file, config, extra }: ParamType) {
     // Here, postProcess handling is not needed.When passed as a fragment, it converts to HTML correctly,
     // but errors occur during recent postProcess handling, thus achieving the goal of avoiding postProcess handling.
     const markdown = config["includeComments"]
-      ? lines.join("\n").replace(/%%(.+?)%%/gs, (_, content) => content)
+      ? lines.join("\n").replace(/%%(.+?)%%/gs, (_, content) => `\n\n<div class="obsidian-comment">\n\n${content}\n\n</div>\n\n`)
       : lines.join("\n");
     await MarkdownRenderer.render(app, markdown, fragment, file.path, comp);
   } catch (error) {

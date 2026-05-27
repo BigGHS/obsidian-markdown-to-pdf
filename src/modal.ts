@@ -371,6 +371,7 @@ export class ExportConfigModal extends Modal {
       await this.renderFiles(data, docs, this.svelte.updateRenderStates);
     }
     el.empty();
+    this.webviews = [];
     await Promise.all(
       this.docs?.map(async ({ doc }, i) => {
         if (this.multiplePdf) {
