@@ -211,7 +211,13 @@ export class ExportConfigModal extends Modal {
     }
 
     if (!this.multiplePdf) {
-      _docs = this.mergeDoc(_docs);
+      const tocIds = data.map((p) => p.extra?.id).filter(Boolean) as string[];
+      const inlineMode = docs?.[0]?.frontMatter?.inline === true || docs?.[0]?.frontMatter?.inline === "true";
+      if (tocIds.length > 0 && docs?.length === 1 && inlineMode) {
+        _docs = this.mergeTocDoc(docs[0], _docs.slice(1), tocIds);
+      } else {
+        _docs = this.mergeDoc(_docs);
+      }
     }
     this.docs = _docs.map(({ doc, ...rest }) => {
       return { ...rest, doc: fixDoc(doc, doc.title) };
@@ -226,6 +232,14 @@ export class ExportConfigModal extends Modal {
           const elem = doc.querySelector(`a[data-href="${link}"]`) as HTMLAnchorElement;
           if (elem) {
             elem.href = `#${id}`;
+            const para = elem.closest("p");
+            const placeholder = doc.createElement("div");
+            placeholder.id = `toc-insert-${id}`;
+            if (para && para.textContent?.trim() === elem.textContent?.trim()) {
+              para.replaceWith(placeholder);
+            } else {
+              elem.replaceWith(placeholder);
+            }
           }
           return {
             title: displayText,
@@ -261,6 +275,24 @@ export class ExportConfigModal extends Modal {
     });
 
     return [{ doc: doc0, frontMatter, file }];
+  }
+
+  mergeTocDoc(main: DocType, tocDocs: DocType[], ids: string[]) {
+    const { doc, frontMatter, file } = main;
+    for (let i = 0; i < tocDocs.length; i++) {
+      const placeholder = doc.getElementById(`toc-insert-${ids[i]}`);
+      if (!placeholder) continue;
+      const content = tocDocs[i].doc.querySelector(".markdown-preview-view");
+      if (content) {
+        const section = doc.createElement("section");
+        section.className = "toc-section";
+        Array.from(content.children).forEach((child) => {
+          section.appendChild(doc.importNode(child, true));
+        });
+        placeholder.replaceWith(section);
+      }
+    }
+    return [{ doc, frontMatter, file }];
   }
 
   calcPageSize(element?: HTMLDivElement, config?: TConfig) {
