@@ -1,10 +1,11 @@
 import * as electron from "electron";
 import * as fs from "fs/promises";
+import { readdirSync } from "fs";
 import { ButtonComponent, type FrontMatterCache, Modal, Setting, TFile, TFolder, debounce } from "obsidian";
 import path from "path";
 import { PageSize } from "./constant";
 import i18n, { type Lang } from "./i18n";
-import BetterExportPdfPlugin from "./main";
+import BetterExportPdfPlugin, { type BetterExportPdfPluginSettings } from "./main";
 import { exportToPDF, getOutputFile, getOutputPath } from "./pdf";
 import { createWebview, fixDoc, getAllStyles, getPatchStyle, renderMarkdown, type ParamType } from "./render";
 import { isNumber, mm2px, px2mm, safeParseFloat, safeParseInt, traverseFolder } from "./utils";
@@ -84,6 +85,8 @@ export interface TConfig {
 
   headerTemplate?: string;
   footerTemplate?: string;
+  headerFile?: string;
+  footerFile?: string;
 
   cssSnippet?: string;
 
@@ -512,7 +515,7 @@ export class ExportConfigModal extends Modal {
             this.webviews.map(async (wb, i) => {
               await exportToPDF(
                 `${outputPath}/${this.docs[i].file.basename}.pdf`,
-                { ...this.plugin.settings, ...this.config },
+                this.resolveExportConfig(i),
                 wb,
                 this.docs[i],
               );
@@ -523,7 +526,7 @@ export class ExportConfigModal extends Modal {
       } else {
         const outputFile = await getOutputFile(title, this.plugin.settings.isTimestamp);
         if (outputFile) {
-          await exportToPDF(outputFile, { ...this.plugin.settings, ...this.config }, this.webviews[0], this.docs[0]);
+          await exportToPDF(outputFile, this.resolveExportConfig(0), this.webviews[0], this.docs[0]);
           this.close();
         }
       }
@@ -743,17 +746,32 @@ export class ExportConfigModal extends Modal {
         }),
     );
 
-    new Setting(contentEl)
-      .setName(this.i18n.exportDialog.headerTemplate)
-      .setDesc("Available: date, title, url, pageNumber, totalPages")
-      .addTextArea((text) => {
-        text.inputEl.setAttribute("style", "width: 100%; min-height: 60px; font-family: monospace; font-size: 11px;");
-        text
-          .setValue(this.config["headerTemplate"] ?? "")
-          .onChange(async (value) => {
-            this.config["headerTemplate"] = value;
+    const htmlFiles = this.htmlFiles();
+    const hasHtmlFiles = Object.keys(htmlFiles).length > 0;
+
+    if (!hasHtmlFiles) {
+      new Setting(contentEl)
+        .setName(this.i18n.exportDialog.headerTemplate)
+        .setDesc("Available: date, title, url, pageNumber, totalPages")
+        .addTextArea((text) => {
+          text.inputEl.setAttribute("style", "width: 100%; min-height: 60px; font-family: monospace; font-size: 11px;");
+          text
+            .setValue(this.config["headerTemplate"] ?? "")
+            .onChange(async (value) => {
+              this.config["headerTemplate"] = value;
+            });
+        });
+    } else {
+      new Setting(contentEl).setName("Header file").addDropdown((dropdown) => {
+        dropdown
+          .addOption("", "Not select")
+          .addOptions(htmlFiles)
+          .setValue(this.config["headerFile"] ?? "")
+          .onChange(async (value: string) => {
+            this.config["headerFile"] = value;
           });
       });
+    }
 
     new Setting(contentEl).setName(this.i18n.exportDialog.displayFooter).addToggle((toggle) =>
       toggle
@@ -764,17 +782,29 @@ export class ExportConfigModal extends Modal {
         }),
     );
 
-    new Setting(contentEl)
-      .setName(this.i18n.exportDialog.footerTemplate)
-      .setDesc("Available: date, title, url, pageNumber, totalPages")
-      .addTextArea((text) => {
-        text.inputEl.setAttribute("style", "width: 100%; min-height: 60px; font-family: monospace; font-size: 11px;");
-        text
-          .setValue(this.config["footerTemplate"] ?? "")
-          .onChange(async (value) => {
-            this.config["footerTemplate"] = value;
+    if (!hasHtmlFiles) {
+      new Setting(contentEl)
+        .setName(this.i18n.exportDialog.footerTemplate)
+        .setDesc("Available: date, title, url, pageNumber, totalPages")
+        .addTextArea((text) => {
+          text.inputEl.setAttribute("style", "width: 100%; min-height: 60px; font-family: monospace; font-size: 11px;");
+          text
+            .setValue(this.config["footerTemplate"] ?? "")
+            .onChange(async (value) => {
+              this.config["footerTemplate"] = value;
+            });
+        });
+    } else {
+      new Setting(contentEl).setName("Footer file").addDropdown((dropdown) => {
+        dropdown
+          .addOption("", "Not select")
+          .addOptions(htmlFiles)
+          .setValue(this.config["footerFile"] ?? "")
+          .onChange(async (value: string) => {
+            this.config["footerFile"] = value;
           });
       });
+    }
 
     new Setting(contentEl).setName(this.i18n.exportDialog.openAfterExport).addToggle((toggle) =>
       toggle
@@ -828,5 +858,36 @@ export class ExportConfigModal extends Modal {
           return [file, name];
         }),
     );
+  }
+
+  htmlFiles(): Record<string, string> {
+    // @ts-ignore
+    const basePath = this.app.vault.adapter.basePath;
+    const snippetsDir = path.join(basePath, ".obsidian/snippets");
+    try {
+      const files = readdirSync(snippetsDir);
+      return Object.fromEntries(
+        files
+          .filter((f) => f.endsWith(".html"))
+          .map((name) => [path.join(snippetsDir, name), name.replace(/\.html$/, "")]),
+      );
+    } catch {
+      return {};
+    }
+  }
+
+  resolveExportConfig(docIndex = 0): TConfig & BetterExportPdfPluginSettings {
+    const config = { ...this.plugin.settings, ...this.config } as TConfig & BetterExportPdfPluginSettings;
+    const frontMatter = this.docs[docIndex]?.frontMatter;
+    if (!frontMatter) return config;
+    // @ts-ignore
+    const snippetsDir = path.join(this.app.vault.adapter.basePath, ".obsidian/snippets");
+    if (frontMatter["header-file"]) {
+      config.headerFile = path.join(snippetsDir, String(frontMatter["header-file"]));
+    }
+    if (frontMatter["footer-file"]) {
+      config.footerFile = path.join(snippetsDir, String(frontMatter["footer-file"]));
+    }
+    return config;
   }
 }

@@ -365,6 +365,27 @@ export function setMetadata(
   pdfDoc.setModificationDate(new Date(updated_at ?? new Date()));
 }
 
+async function resolveHtmlTemplate(
+  filePath: string | undefined,
+  fallback: string | undefined,
+  frontMatter: FrontMatterCache,
+): Promise<string> {
+  if (filePath === undefined) {
+    // No file system active — use legacy template string
+    return render(fallback ?? "<span></span>", frontMatter ?? {});
+  }
+  if (filePath === "") {
+    // "Not select" explicitly chosen — no custom header/footer
+    return "<span></span>";
+  }
+  try {
+    const raw = await fs.readFile(filePath, { encoding: "utf8" });
+    return render(raw, frontMatter ?? {});
+  } catch {
+    return "<span></span>";
+  }
+}
+
 export async function exportToPDF(
   outputFile: string,
   config: TConfig & BetterExportPdfPluginSettings,
@@ -395,10 +416,10 @@ export async function exportToPDF(
     },
     displayHeaderFooter: config["displayHeader"] || config["displayFooter"],
     headerTemplate: config["displayHeader"]
-      ? render(frontMatter?.["headerTemplate"] ?? config["headerTemplate"], frontMatter ?? {})
+      ? await resolveHtmlTemplate(config["headerFile"], frontMatter?.["headerTemplate"] ?? config["headerTemplate"], frontMatter ?? {})
       : "<span></span>",
     footerTemplate: config["displayFooter"]
-      ? render(frontMatter?.["footerTemplate"] ?? config["footerTemplate"], frontMatter ?? {})
+      ? await resolveHtmlTemplate(config["footerFile"], frontMatter?.["footerTemplate"] ?? config["footerTemplate"], frontMatter ?? {})
       : "<span></span>",
   };
 
